@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mini_claude_code/internal/ui"
 	"net/http"
 	"os"
 	"strings"
@@ -20,15 +21,17 @@ import (
 type Client struct {
 	config     *config.Config
 	httpClient *http.Client
+	data       chan<- ui.OutputEvent
 }
 
 // NewClient creates a new API client
-func NewClient(cfg *config.Config) *Client {
+func NewClient(cfg *config.Config, data chan<- ui.OutputEvent) *Client {
 	return &Client{
 		config: cfg,
 		httpClient: &http.Client{
 			Timeout: 60 * time.Second,
 		},
+		data: data,
 	}
 }
 
@@ -98,7 +101,7 @@ func (c *Client) buildRequest(messages []models.Message, tools []map[string]inte
 	}
 
 	// Add thinking configuration for compatible APIs (like GLM)
-	if c.config.Thinking {
+	if !c.config.Thinking {
 		body.Thinking = &ThinkingConfig{
 			Type:          "disabled",
 			ClearThinking: true,
@@ -128,6 +131,15 @@ func (c *Client) handleNonStreamingResponse(resp *http.Response) (*models.APIRes
 		return nil, fmt.Errorf("unmarshal response: %w", err)
 	}
 
+	content, ok := result.Choices[0].Message.Content.(string)
+	if !ok {
+		content = ""
+	}
+	c.data <- ui.OutputEvent{
+		Type: ui.OutputTypeContent,
+		Data: content,
+	}
+
 	return &result, nil
 }
 
@@ -141,16 +153,20 @@ func (c *Client) handleStreamingResponse(resp *http.Response) (*models.APIRespon
 		return nil, fmt.Errorf("api error: status %d, body: %s", resp.StatusCode, string(data))
 	}
 
-	var finalContent strings.Builder
 	var accumulatedToolCalls []models.ToolCall
+	var finishReason string
 
 	scanner := bufio.NewScanner(resp.Body)
+
 	for scanner.Scan() {
 		line := scanner.Text()
 
 		// Skip empty lines and SSE non-data lines
 		if strings.TrimSpace(line) == "" || !strings.HasPrefix(line, "data: ") {
 			continue
+		}
+		if c.config.Debug {
+			fmt.Printf("[DEBUG] Raw Line Data: %s\n", line)
 		}
 
 		// Extract JSON data
@@ -173,19 +189,33 @@ func (c *Client) handleStreamingResponse(resp *http.Response) (*models.APIRespon
 			choice := chunk.Choices[0]
 			delta := choice.Delta
 
+			// Handle reasoning content (思考过程)
+			if delta.ReasoningContent != "" {
+				c.data <- ui.OutputEvent{
+					Type: ui.OutputTypeReasoning,
+					Data: delta.ReasoningContent,
+				}
+			}
+
 			// Handle text content
 			if delta.Content != "" {
-				finalContent.WriteString(delta.Content)
-				fmt.Println(delta.Content)
+				c.data <- ui.OutputEvent{
+					Type: ui.OutputTypeContent,
+					Data: delta.Content,
+				}
 			}
 
 			// Handle tool calls (accumulate for streaming)
 			if len(delta.ToolCalls) > 0 {
+				if accumulatedToolCalls == nil {
+					accumulatedToolCalls = make([]models.ToolCall, 0)
+				}
 				accumulatedToolCalls = append(accumulatedToolCalls, delta.ToolCalls...)
 			}
 
 			// Check if finished
 			if choice.FinishReason != "" {
+				finishReason = choice.FinishReason
 				break
 			}
 		}
@@ -200,11 +230,12 @@ func (c *Client) handleStreamingResponse(resp *http.Response) (*models.APIRespon
 		Choices: []models.Choice{
 			{
 				Message: models.Message{
-					Role:      "assistant",
-					Content:   finalContent.String(),
+					Role: "assistant",
+					// 消息打印交给其他函数处理
+					Content:   "",
 					ToolCalls: accumulatedToolCalls,
 				},
-				FinishReason: "stop",
+				FinishReason: finishReason,
 			},
 		},
 	}
@@ -230,9 +261,10 @@ type ChoiceChunk struct {
 
 // Delta represents the incremental content in streaming
 type Delta struct {
-	Role      string            `json:"role,omitempty"`
-	Content   string            `json:"content,omitempty"`
-	ToolCalls []models.ToolCall `json:"tool_calls,omitempty"`
+	Role             string            `json:"role,omitempty"`
+	Content          string            `json:"content,omitempty"`
+	ReasoningContent string            `json:"reasoning_content,omitempty"` // 思考过程内容
+	ToolCalls        []models.ToolCall `json:"tool_calls,omitempty"`
 }
 
 func clampForLog(s string) string {

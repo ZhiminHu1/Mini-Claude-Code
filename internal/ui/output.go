@@ -2,13 +2,17 @@ package ui
 
 // Output provides high-level output formatting
 type Output struct {
-	toolOutput *ToolOutput
+	toolOutput   *ToolOutput
+	streamOutput *StreamOutput
 }
 
 // NewOutput creates a new output formatter
-func NewOutput() *Output {
+func NewOutput(eventChan <-chan OutputEvent) *Output {
+	streamOutput := NewStreamOutput(eventChan)
+	streamOutput.Start()
 	return &Output{
-		toolOutput: NewToolOutput(),
+		toolOutput:   NewToolOutput(),
+		streamOutput: streamOutput,
 	}
 }
 

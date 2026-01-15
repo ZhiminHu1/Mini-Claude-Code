@@ -1,7 +1,9 @@
 package tools
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"mini_claude_code/internal/config"
 	"mini_claude_code/internal/models"
@@ -85,7 +87,21 @@ func (r *Registry) Definitions() []map[string]interface{} {
 
 // ExecuteToolCall executes a tool call and returns a result message
 func ExecuteToolCall(registry *Registry, cfg *config.Config, tc models.ToolCall) models.Message {
-	result, err := registry.Execute(tc.Function.Name, cfg, map[string]interface{}{})
+	// Parse the JSON arguments string
+	var args map[string]interface{}
+	if tc.Function.Arguments != "" {
+		if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
+			result := fmt.Sprintf("failed to parse tool arguments: %v", err)
+			return models.Message{
+				Role:       "tool",
+				ToolCallID: tc.ID,
+				Name:       tc.Function.Name,
+				Content:    result,
+			}
+		}
+	}
+
+	result, err := registry.Execute(tc.Function.Name, cfg, args)
 	if err != nil {
 		result = err.Error()
 	}
@@ -101,11 +117,12 @@ func clampText(s string, limit int) string {
 	if limit <= 0 {
 		return ""
 	}
-	if len([]rune(s)) <= limit {
+	lines := strings.Split(s, "\n")
+	if len(lines) <= limit {
 		return s
 	}
-	runes := []rune(s)
-	truncated := string(runes[:limit])
-	extras := len(runes) - limit
+
+	truncated := strings.Join(lines[:limit], "\n")
+	extras := len(lines) - limit
 	return fmt.Sprintf("%s\n\n...<truncated %d chars>", truncated, extras)
 }

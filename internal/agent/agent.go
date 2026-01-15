@@ -50,12 +50,13 @@ type AgentState struct {
 // NewAgent creates a new agent
 func NewAgent(cfg *config.Config) *Agent {
 	todoMgr := &tools.TodoManager{}
+	outputChan := make(chan ui.OutputEvent, 1000)
 	return &Agent{
 		config:       cfg,
-		apiClient:    api.NewClient(cfg),
+		apiClient:    api.NewClient(cfg, outputChan),
 		toolRegistry: tools.NewRegistry(todoMgr),
 		todoManager:  todoMgr,
-		ui:           ui.NewOutput(),
+		ui:           ui.NewOutput(outputChan),
 		state: &AgentState{
 			RoundsWithoutTodo: 0,
 			pendingBlocks:     make([]models.ContentBlock, 0),
@@ -98,11 +99,8 @@ func (a *Agent) runLoop(ctx context.Context, history []models.Message) ([]models
 	toolDefs := a.toolRegistry.Definitions()
 
 	for i := 0; i < MaxAgentIterations; i++ {
-		// Show waiting spinner
-		spin := ui.NewSpinner("Waiting for model")
-		spin.Start()
+
 		resp, err := a.apiClient.Send(ctx, messages, toolDefs)
-		spin.Stop()
 
 		if err != nil {
 			return nil, fmt.Errorf("api error: %w", err)
@@ -114,11 +112,6 @@ func (a *Agent) runLoop(ctx context.Context, history []models.Message) ([]models
 
 		choice := resp.Choices[0]
 		assistantMsg := choice.Message
-
-		// Print text content
-		if content, ok := assistantMsg.Content.(string); ok && content != "" {
-			fmt.Println(content)
-		}
 
 		// Add to histories
 		messages = append(messages, assistantMsg)
@@ -143,7 +136,7 @@ func (a *Agent) runLoop(ctx context.Context, history []models.Message) ([]models
 
 // executeToolCalls executes all tool calls and returns updated history
 func (a *Agent) executeToolCalls(history []models.Message, toolCalls []models.ToolCall) ([]models.Message, error) {
-	output := ui.NewToolOutput()
+	output := a.ui.ToolOutput()
 
 	for _, tc := range toolCalls {
 		output.Tool(tc.Function.Name, tc.Function.Arguments)

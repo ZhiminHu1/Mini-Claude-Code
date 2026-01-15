@@ -61,7 +61,8 @@ type ChoiceChunk struct {
 
 // Delta represents the incremental content in streaming
 type Delta struct {
-	Role      string     `json:"role,omitempty"`
-	Content   string     `json:"content,omitempty"`
-	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
+	Role             string     `json:"role,omitempty"`
+	Content          string     `json:"content,omitempty"`
+	ReasoningContent string     `json:"reasoning_content,omitempty"` // 思考过程内容
+	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
 }

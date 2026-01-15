@@ -45,9 +45,17 @@ func (t *BashTool) Parameters() map[string]interface{} {
 }
 
 func (t *BashTool) Execute(cfg *config.Config, input map[string]interface{}) (string, error) {
-	command := strings.TrimSpace(input["command"].(string))
-	if command == "" {
+	rawCmd, ok := input["command"]
+	if !ok || rawCmd == nil {
 		return "", errors.New("missing bash.command")
+	}
+	command, ok := rawCmd.(string)
+	if !ok {
+		return "", errors.New("bash.command must be a string")
+	}
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return "", errors.New("bash.command cannot be empty")
 	}
 
 	// Security check

@@ -49,7 +49,7 @@ func main() {
 	history := make([]models.Message, 0)
 
 	for {
-		fmt.Print("User: ")
+		fmt.Print("\nUser: ")
 		if !scanner.Scan() {
 			break
 		}

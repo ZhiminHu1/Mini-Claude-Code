@@ -3,6 +3,7 @@ package tools
 import (
 	"errors"
 	"fmt"
+	"mini_claude_code/internal/utils"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,35 +50,50 @@ func (t *ReadFileTool) Parameters() map[string]interface{} {
 }
 
 func (t *ReadFileTool) Execute(cfg *config.Config, input map[string]interface{}) (string, error) {
-	sandbox, _ := security.NewSandbox(cfg.WorkDir)
-	path := strings.TrimSpace(input["path"].(string))
-	filePath, err := sandbox.SafePath(path)
+	sandbox, err := security.NewSandbox(cfg.WorkDir)
 	if err != nil {
 		return "", err
 	}
-
-	data, err := os.ReadFile(filePath)
+	path := getString(input, "path")
+	abs, err := sandbox.SafePath(path)
 	if err != nil {
 		return "", err
 	}
-
-	lines := strings.Split(string(data), "\n")
-	start, end := 0, len(lines)
-
-	if v, ok := input["start_line"]; ok {
-		start = maxInt(0, minInt(toInt(v)-1, len(lines)))
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return "", err
 	}
-	if v, ok := input["end_line"]; ok && toInt(v) >= 0 {
-		end = maxInt(start, minInt(toInt(v), len(lines)))
-	}
+	text := string(data)
+	lines := strings.Split(text, "\n")
 
-	result := strings.Join(lines[start:end], "\n")
-	maxChars := MaxToolResultChars
-	if v, ok := input["max_chars"]; ok {
-		maxChars = minInt(toInt(v), MaxToolResultChars)
+	start := 0
+	if val, ok := utils.GetOptionalInt(input, "start_line"); ok {
+		if val < 1 {
+			val = 1
+		}
+		start = val - 1
+		if start > len(lines) {
+			start = len(lines)
+		}
 	}
-
-	return clampText(result, maxChars), nil
+	end := len(lines)
+	if val, ok := utils.GetOptionalInt(input, "end_line"); ok {
+		if val >= 0 {
+			if val < start {
+				end = start
+			} else if val > len(lines) {
+				end = len(lines)
+			} else {
+				end = val
+			}
+		}
+	}
+	if start > end {
+		start = end
+	}
+	sliced := strings.Join(lines[start:end], "\n")
+	maxChars := getIntOrDefault(input, "max_chars", MaxToolResultChars)
+	return clampText(sliced, maxChars), nil
 }
 
 // WriteFileTool writes or appends to files
@@ -288,21 +304,32 @@ func (t *EditTextTool) doDeleteRange(path, text string, input map[string]interfa
 		return "", errors.New("start must be <= end")
 	}
 
-	runes := []rune(text)
-	if start >= len(runes) {
-		return "", fmt.Errorf("start position %d out of bounds (file length: %d)", start, len(runes))
-	}
-	if end >= len(runes) {
-		end = len(runes) - 1
+	lines := strings.Split(text, "\n")
+	lineCount := len(lines)
+
+	// Handle empty file case
+	if lineCount == 1 && lines[0] == "" {
+		return "", errors.New("cannot delete from empty file")
 	}
 
-	result := append(runes[:start], runes[end+1:]...)
-	updated := string(result)
+	if start >= lineCount {
+		return "", fmt.Errorf("start position %d out of bounds (file has %d lines)", start, lineCount)
+	}
+	if end >= lineCount {
+		return "", fmt.Errorf("end position %d out of bounds (file has %d lines)", end, lineCount)
+	}
+
+	// Calculate bounds for deletion (inclusive range)
+	result := make([]string, 0, lineCount-(end-start+1))
+	result = append(result, lines[:start]...)
+	result = append(result, lines[end+1:]...)
+
+	updated := strings.Join(result, "\n")
 
 	if err := os.WriteFile(path, []byte(updated), 0644); err != nil {
 		return "", fmt.Errorf("write file: %w", err)
 	}
-	return fmt.Sprintf("delete_range done (%d bytes)", len(updated)), nil
+	return fmt.Sprintf("delete_range done (%d bytes, %d lines removed)", len(updated), end-start+1), nil
 }
 
 func appendFile(path, content string) error {
