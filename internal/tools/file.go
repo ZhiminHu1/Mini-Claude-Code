@@ -20,7 +20,7 @@ func (t *ReadFileTool) Name() string {
 }
 
 func (t *ReadFileTool) Description() string {
-	return "Read a UTF-8 text file. Optionally slice by line range or clamp length."
+	return "Read the complete contents of a text file from the workspace. Returns the file content as plain text. Use this to examine source code, config files, and any text-based files. The file content includes all lines with their original line endings preserved."
 }
 
 func (t *ReadFileTool) Parameters() map[string]interface{} {
@@ -28,20 +28,25 @@ func (t *ReadFileTool) Parameters() map[string]interface{} {
 		"type": "object",
 		"properties": map[string]interface{}{
 			"path": map[string]interface{}{
-				"type": "string",
+				"type":        "string",
+				"description": "Absolute or relative path to the file to read",
 			},
 			"start_line": map[string]interface{}{
-				"type":    "integer",
-				"minimum": 1,
+				"type": "integer",
+
+				"minimum":     1,
+				"description": "Optional: Starting line number (1-indexed, inclusive). If omitted, starts from line 1.",
 			},
 			"end_line": map[string]interface{}{
-				"type":    "integer",
-				"minimum": -1,
+				"type":        "integer",
+				"minimum":     -1,
+				"description": "Optional: Ending line number (1-indexed, inclusive). Use -1 or omit to read to the end of file.",
 			},
 			"max_chars": map[string]interface{}{
-				"type":    "integer",
-				"minimum": 1,
-				"maximum": 200000,
+				"type":        "integer",
+				"minimum":     1,
+				"maximum":     200000,
+				"description": "Optional: Maximum characters to return. If the file exceeds this, it will be truncated with a notice. Default is 100000.",
 			},
 		},
 		"required":             []string{"path"},
@@ -91,9 +96,30 @@ func (t *ReadFileTool) Execute(cfg *config.Config, input map[string]interface{})
 	if start > end {
 		start = end
 	}
+	if cfg.Debug {
+		//fmt.Print(input)
+	}
 	sliced := strings.Join(lines[start:end], "\n")
 	maxChars := getIntOrDefault(input, "max_chars", MaxToolResultChars)
-	return clampText(sliced, maxChars), nil
+
+	// Build result with metadata footer for better LLM understanding
+	result := sliced
+	linesReturned := end - start
+	totalLines := len(lines)
+	wasTruncated := false
+
+	// Check if content would be truncated
+	if len([]rune(sliced)) > maxChars {
+		wasTruncated = true
+		result = clampText(sliced, maxChars)
+	}
+
+	// Add metadata footer to help LLM understand the file structure
+	metadata := fmt.Sprintf("\n\n[File metadata: %d total lines, returned lines %d-%d (%d lines), %d chars, truncated: %v]",
+		totalLines, start+1, end, linesReturned, len([]rune(result)), wasTruncated)
+	result += metadata
+
+	return result, nil
 }
 
 // WriteFileTool writes or appends to files
@@ -190,17 +216,19 @@ func (t *EditTextTool) Parameters() map[string]interface{} {
 				"type": "string",
 			},
 			"insert_after": map[string]interface{}{
-				"type":    "integer",
-				"minimum": -1,
+				"type":        "integer",
+				"minimum":     0,
+				"description": "Line number AFTER which to insert (1-indexed). Use 0 to insert at the beginning, -1 to insert before all content.",
 			},
 			"new_text": map[string]interface{}{
 				"type": "string",
 			},
 			"range": map[string]interface{}{
-				"type":     "array",
-				"items":    map[string]interface{}{"type": "integer"},
-				"minItems": 2,
-				"maxItems": 2,
+				"type":        "array",
+				"items":       map[string]interface{}{"type": "integer"},
+				"minItems":    2,
+				"maxItems":    2,
+				"description": "Line range to delete [start, end] (1-indexed, inclusive). Example: [17, 24] deletes lines 17 through 24.",
 			},
 		},
 		"required":             []string{"path", "action"},
@@ -255,29 +283,40 @@ func (t *EditTextTool) doReplace(path, text string, input map[string]interface{}
 
 func (t *EditTextTool) doInsert(path, text string, input map[string]interface{}) (string, error) {
 	lines := strings.Split(text, "\n")
+	lineCount := len(lines)
 	insertAfter := getIntOrDefault(input, "insert_after", -1)
 	newText := getString(input, "new_text")
-
-	if newText == "" {
+	newLines := strings.Split(newText, "\n")
+	if newText == "" || len(newLines) == 0 {
 		return "", errors.New("edit_text.insert missing new_text")
 	}
 
-	idx := insertAfter
+	// Convert 1-based line number to 0-based index
+	// -1 = insert at beginning, 0 = insert at beginning, N = insert after line N
+	var idx int
+	if insertAfter == -1 {
+		idx = -1 // Insert at beginning
+	} else if insertAfter == 0 {
+		idx = -1 // Insert at beginning (alternative)
+	} else {
+		// 1-based: insertAfter=1 means after line 1 (index 0)
+		idx = insertAfter - 1
+	}
+
+	// Clamp to valid range
 	if idx < -1 {
 		idx = -1
 	}
-	if idx >= len(lines) {
-		idx = len(lines) - 1
+	if idx >= lineCount {
+		idx = lineCount - 1
 	}
 
-	result := make([]string, 0, len(lines)+1)
+	result := make([]string, 0, len(lines)+len(newLines))
 	if idx >= 0 {
 		result = append(result, lines[:idx+1]...)
-		newLines := strings.Split(newText, "\n")
 		result = append(result, newLines...)
 		result = append(result, lines[idx+1:]...)
 	} else {
-		newLines := strings.Split(newText, "\n")
 		result = append(result, newLines...)
 		result = append(result, lines...)
 	}
@@ -294,13 +333,14 @@ func (t *EditTextTool) doDeleteRange(path, text string, input map[string]interfa
 	if !ok || len(rngRaw) != 2 {
 		return "", errors.New("edit_text.delete_range missing range")
 	}
-	start := toInt(rngRaw[0])
-	end := toInt(rngRaw[1])
+	// Input is 1-based line numbers
+	startLine := toInt(rngRaw[0])
+	endLine := toInt(rngRaw[1])
 
-	if start < 0 || end < 0 {
-		return "", errors.New("start and end must be non-negative")
+	if startLine < 1 || endLine < 1 {
+		return "", errors.New("start and end must be 1-based line numbers (>= 1)")
 	}
-	if start > end {
+	if startLine > endLine {
 		return "", errors.New("start must be <= end")
 	}
 
@@ -312,24 +352,32 @@ func (t *EditTextTool) doDeleteRange(path, text string, input map[string]interfa
 		return "", errors.New("cannot delete from empty file")
 	}
 
-	if start >= lineCount {
-		return "", fmt.Errorf("start position %d out of bounds (file has %d lines)", start, lineCount)
+	// Validate bounds (1-based)
+	if startLine > lineCount {
+		return "", fmt.Errorf("start line %d out of bounds (file has %d lines)", startLine, lineCount)
 	}
-	if end >= lineCount {
-		return "", fmt.Errorf("end position %d out of bounds (file has %d lines)", end, lineCount)
+	// Allow endLine to equal lineCount (delete to end of file)
+	if endLine > lineCount {
+		return "", fmt.Errorf("end line %d out of bounds (file has %d lines)", endLine, lineCount)
 	}
 
+	// Convert 1-based to 0-based indices
+	startIdx := startLine - 1
+	endIdx := endLine - 1
+
 	// Calculate bounds for deletion (inclusive range)
-	result := make([]string, 0, lineCount-(end-start+1))
-	result = append(result, lines[:start]...)
-	result = append(result, lines[end+1:]...)
+	// Keep lines [0:startIdx] and [endIdx+1:]
+	linesRemoved := endIdx - startIdx + 1
+	result := make([]string, 0, lineCount-linesRemoved)
+	result = append(result, lines[:startIdx]...)
+	result = append(result, lines[endIdx+1:]...)
 
 	updated := strings.Join(result, "\n")
 
 	if err := os.WriteFile(path, []byte(updated), 0644); err != nil {
 		return "", fmt.Errorf("write file: %w", err)
 	}
-	return fmt.Sprintf("delete_range done (%d bytes, %d lines removed)", len(updated), end-start+1), nil
+	return fmt.Sprintf("delete_range done (%d bytes, %d lines removed), please check result", len(updated), linesRemoved), nil
 }
 
 func appendFile(path, content string) error {

@@ -10,12 +10,11 @@ import (
 	"mini_claude_code/internal/config"
 	"mini_claude_code/internal/models"
 	"mini_claude_code/internal/tools"
-	"mini_claude_code/internal/ui"
 )
 
 const (
 	// MaxAgentIterations is the maximum number of agent loop iterations
-	MaxAgentIterations = 10
+	MaxAgentIterations = 20
 )
 
 // SystemPromptTemplate is the template for the system prompt
@@ -27,6 +26,7 @@ const SystemPromptTemplate = "You are a coding agent operating INSIDE the user's
 	"- Never invent file paths. Ask via reads or list directories first if unsure.\n" +
 	"- For edits, apply the smallest change that satisfies the request.\n" +
 	"- For bash, avoid destructive or privileged commands; stay inside the workspace.\n" +
+	"- When counting file lines: ALWAYS include empty lines. Use 'read_file' tool which returns accurate total line count including empty lines, or use bash commands that count all lines (e.g., 'find /c /v \"\" filename' on Windows).\n" +
 	"- Use the TodoWrite tool to maintain multi-step plans when needed.\n" +
 	"- After finishing, summarize what changed and how to run or test."
 
@@ -36,7 +36,6 @@ type Agent struct {
 	apiClient    *api.Client
 	toolRegistry *tools.Registry
 	todoManager  *tools.TodoManager
-	ui           *ui.Output
 	state        *AgentState
 }
 
@@ -50,13 +49,11 @@ type AgentState struct {
 // NewAgent creates a new agent
 func NewAgent(cfg *config.Config) *Agent {
 	todoMgr := &tools.TodoManager{}
-	outputChan := make(chan ui.OutputEvent, 1000)
 	return &Agent{
 		config:       cfg,
-		apiClient:    api.NewClient(cfg, outputChan),
+		apiClient:    api.NewClient(cfg),
 		toolRegistry: tools.NewRegistry(todoMgr),
 		todoManager:  todoMgr,
-		ui:           ui.NewOutput(outputChan),
 		state: &AgentState{
 			RoundsWithoutTodo: 0,
 			pendingBlocks:     make([]models.ContentBlock, 0),
@@ -113,6 +110,10 @@ func (a *Agent) runLoop(ctx context.Context, history []models.Message) ([]models
 		choice := resp.Choices[0]
 		assistantMsg := choice.Message
 
+		if assistantMsg.Content != "" {
+			fmt.Println(assistantMsg.Content)
+		}
+
 		// Add to histories
 		messages = append(messages, assistantMsg)
 		history = append(history, assistantMsg)
@@ -136,14 +137,12 @@ func (a *Agent) runLoop(ctx context.Context, history []models.Message) ([]models
 
 // executeToolCalls executes all tool calls and returns updated history
 func (a *Agent) executeToolCalls(history []models.Message, toolCalls []models.ToolCall) ([]models.Message, error) {
-	output := a.ui.ToolOutput()
 
 	for _, tc := range toolCalls {
-		output.Tool(tc.Function.Name, tc.Function.Arguments)
-
 		resultMsg := tools.ExecuteToolCall(a.toolRegistry, a.config, tc)
-		output.Result(clampText(resultMsg.Content.(string), 2000))
-
+		if resultMsg.Content != "" {
+			fmt.Println(resultMsg.Content)
+		}
 		history = append(history, resultMsg)
 	}
 

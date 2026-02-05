@@ -9,9 +9,10 @@
 - **交互式 REPL** - 在终端中与 AI 助手对话
 - **工具调用** - AI 可以执行文件操作和 Shell 命令
 - **安全沙箱** - 路径验证和命令过滤，确保操作安全
+- **精确文件编辑** - 支持精确的文本查找替换、插入和范围删除
+- **任务管理** - 内置 Todo 系统，用于跟踪复杂任务和进度
 - **跨平台** - 支持 Windows (PowerShell) 和类 Unix 系统 (Bash)
 - **流式输出** - 可选的流式响应，实时显示输出
-- **任务跟踪** - 内置 Todo 管理，支持复杂工作流
 
 ## 项目架构
 
@@ -24,8 +25,8 @@ mini_claude_code/
 │   ├── config/       # 配置管理
 │   ├── models/       # 数据模型和类型
 │   ├── security/     # 沙箱和命令验证
-│   ├── tools/        # 工具实现（bash、文件操作）
-│   └── ui/           # 终端 UI 工具
+│   ├── tools/        # 工具实现（bash、文件操作、Todo 等）和注册表
+│   └── utils/        # 通用工具函数
 ```
 
 ## 安装
@@ -87,9 +88,11 @@ go run main.go
 
 AI 代理可以使用以下工具：
 
-- **`read_file`** - 读取文件内容，支持指定行范围
-- **`write_file`** - 创建、覆盖或追加文件
-- **`bash`** - 执行 Shell 命令（带安全检查）
+- **`read_file`** - 读取完整的文件内容，支持指定行范围。
+- **`write_file`** - 创建、覆盖或追加文件。
+- **`bash`** - 在项目工作目录中执行 Shell 命令（带安全检查）。
+- **`edit_text`** - 执行精确的文本编辑：支持 `replace`（查找替换）、`insert`（插入行后）或 `delete_range`（删除指定行范围）。
+- **`TodoWrite`** - 更新共享的待办事项列表（支持 pending、in_progress、completed 状态），用于跟踪任务。
 
 ## 安全性
 
@@ -138,7 +141,7 @@ go test ./...
 - `internal/api` - LLM API 通信的 HTTP 客户端
 - `internal/config` - 基于环境变量的配置加载
 - `internal/security` - 沙箱和命令验证
-- `internal/tools` - 工具接口和实现
+- `internal/tools` - 工具接口和实现（文件操作、Bash、Todo、文本编辑）
 
 ## 许可证
 

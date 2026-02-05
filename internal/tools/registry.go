@@ -3,7 +3,6 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"mini_claude_code/internal/config"
 	"mini_claude_code/internal/models"
@@ -117,12 +116,11 @@ func clampText(s string, limit int) string {
 	if limit <= 0 {
 		return ""
 	}
-	lines := strings.Split(s, "\n")
-	if len(lines) <= limit {
+	runes := []rune(s) // 使用rune正确处理Unicode字符
+	if len(runes) <= limit {
 		return s
 	}
-
-	truncated := strings.Join(lines[:limit], "\n")
-	extras := len(lines) - limit
+	truncated := string(runes[:limit])
+	extras := len(runes) - limit
 	return fmt.Sprintf("%s\n\n...<truncated %d chars>", truncated, extras)
 }

@@ -9,9 +9,10 @@ English | [简体中文](README.zh-CN.md)
 - **Interactive REPL** - Chat with the AI agent in your terminal
 - **Tool Calling** - AI can execute file operations and shell commands
 - **Security Sandbox** - Path validation and command filtering for safe operations
+- **Premise File Editing** - Perform precise text replacements, insertions, and deletions
+- **Todo Management** - Built-in system to track complex tasks and progress
 - **Multi-platform** - Supports Windows (PowerShell) and Unix-like systems (Bash)
 - **Streaming Support** - Optional streaming responses for real-time output
-- **Todo Tracking** - Built-in task management for complex workflows
 
 ## Architecture
 
@@ -24,8 +25,8 @@ mini_claude_code/
 │   ├── config/       # Configuration management
 │   ├── models/       # Data models and types
 │   ├── security/     # Sandbox and command validation
-│   ├── tools/        # Tool implementations (bash, file operations)
-│   └── ui/           # Terminal UI utilities
+│   ├── tools/        # Tool implementations and registry
+│   └── utils/        # Utility functions
 ```
 
 ## Installation
@@ -87,17 +88,19 @@ go run main.go
 
 The AI agent has access to the following tools:
 
-- **`read_file`** - Read file contents with optional line range
-- **`write_file`** - Create, overwrite, or append files
-- **`bash`** - Execute shell commands (with security checks)
+- **`read_file`** - Read the complete contents of a text file with optional line range.
+- **`write_file`** - Create or overwrite/append to a file.
+- **`bash`** - Execute shell commands inside the project workspace (with security checks).
+- **`edit_text`** - Perform precise text edits: `replace` (find/replace), `insert` (after line), or `delete_range` (line replacement).
+- **`TodoWrite`** - Update the shared todo list (pending, in_progress, completed) to track tasks.
 
 ## Security
 
 The agent implements several security measures:
 
-- **Path Sandbox** - All file operations are restricted to the working directory
-- **Command Filtering** - Dangerous commands (e.g., `rm -rf /`, `shutdown`) are blocked
-- **Suspicious Command Warnings** - Flags commands like `sudo`, `chmod 777`
+- **Path Sandbox** - All file operations are restricted to the working directory.
+- **Command Filtering** - Dangerous commands (e.g., `rm -rf /`, `shutdown`) are blocked.
+- **Suspicious Command Warnings** - Flags commands like `sudo`, `chmod 777`.
 
 ## Example Session
 
@@ -138,7 +141,7 @@ go test ./...
 - `internal/api` - HTTP client for LLM API communication
 - `internal/config` - Environment-based configuration loading
 - `internal/security` - Sandbox and command validation
-- `internal/tools` - Tool interface and implementations
+- `internal/tools` - Tool interface and implementations (File ops, Bash, Todo, Edit)
 
 ## License
 
