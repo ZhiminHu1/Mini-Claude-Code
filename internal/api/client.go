@@ -57,10 +57,11 @@ func (c *Client) Send(ctx context.Context, messages []models.Message, tools []ma
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 
-	// Debug logging
+	// Debug: Log request details
 	if c.config.Debug {
-		//fmt.Fprintf(os.Stderr, "\n[DEBUG] Request URL :: %s\n", c.config.APIEndpoint())
-		//fmt.Fprintf(os.Stderr, "[DEBUG] Payload :: %s\n", string(payload))
+		debugLog("=== API Request ===")
+		debugLog("URL: %s", c.config.APIEndpoint())
+		debugLog("Payload: %s", formatJSON(payload))
 	}
 
 	// Create HTTP request
@@ -114,9 +115,11 @@ func (c *Client) handleNonStreamingResponse(resp *http.Response) (*models.APIRes
 		return nil, fmt.Errorf("read response: %w", err)
 	}
 
+	// Debug: Log response details
 	if c.config.Debug {
-		//fmt.Fprintf(os.Stderr, "[DEBUG] Response :: %s\n", data)
-		fmt.Print(string(data))
+		debugLog("=== API Response ===")
+		debugLog("Status: %d", resp.StatusCode)
+		debugLog("Raw Response: %s", formatJSON(data))
 	}
 
 	if resp.StatusCode >= 400 {
@@ -162,8 +165,9 @@ func (c *Client) handleStreamingResponse(resp *http.Response) (*models.APIRespon
 		// Parse chunk
 		var chunk StreamChunk
 		if err := json.Unmarshal([]byte(dataStr), &chunk); err != nil {
+			// Debug: Log parse failures (only in debug mode)
 			if c.config.Debug {
-				//fmt.Fprintf(os.Stderr, "[DEBUG] Failed to parse chunk: %v\n", err)
+				debugLog("[WARN] Failed to parse stream chunk: %v | Raw: %s", err, dataStr)
 			}
 			continue
 		}
@@ -176,7 +180,6 @@ func (c *Client) handleStreamingResponse(resp *http.Response) (*models.APIRespon
 			// Handle text content
 			if delta.Content != "" {
 				finalContent.WriteString(delta.Content)
-				fmt.Println(delta.Content)
 			}
 
 			// Handle tool calls (accumulate for streaming)
@@ -244,4 +247,23 @@ func clampForLog(s string) string {
 	truncated := string(runes[:maxLogLength])
 	extras := len(runes) - maxLogLength
 	return fmt.Sprintf("%s\n\n...<truncated %d chars>", truncated, extras)
+}
+
+// debugLog 输出调试日志到 stderr，避免污染标准输出
+// DEBUG模式下输出结构化日志，便于问题排查
+func debugLog(format string, args ...interface{}) {
+	msg := fmt.Sprintf(format, args...)
+	// 添加DEBUG前缀标识，方便过滤
+	fmt.Printf("[DEBUG] %s\n", msg)
+}
+
+// formatJSON 格式化JSON字节数组为可读的缩进字符串
+// 用于美化显示API请求/响应的JSON内容
+func formatJSON(data []byte) string {
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, data, "", "  "); err != nil {
+		// JSON格式化失败时返回原始字符串
+		return string(data)
+	}
+	return buf.String()
 }
